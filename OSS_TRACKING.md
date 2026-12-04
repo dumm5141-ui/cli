@@ -14,3 +14,7 @@ Tracking only; never merge this branch or base contribution PRs on it.
 
 ## Log
 - 2026-12-04: Upstream parent verified; tracking initialized. No new contribution submitted.
+
+## 2026-12-04 — initial upstream triage
+- Upstream main tree at 430cb447c60733a20a8767db7e671e491c7034a6. README welcomes changes to hand-written installer/src/scripts/tests, but asks for issues instead of PRs for generated contract and workflows.
+- Search returned 20 open unassigned issues; none had MEMBER/OWNER/COLLABORATOR author association. Existing open PRs cover many recent bugs. No issue selected. Read AGENTS.md and recheck before any future work.
