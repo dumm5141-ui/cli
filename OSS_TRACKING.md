@@ -6,7 +6,7 @@ Tracking only; never merge this branch or base contribution PRs on it.
 
 ## Rules
 - Verify upstream contribution and AI policies, instructions, PR template, CI and historical rejected PRs. Disclose AI assistance truthfully; respect assignment and approval rules.
-- Select only open, unassigned maintainer/member-authored issues without active competing PRs or claimed work; check timelines, comments, linked PRs and current code. Recheck before submission.
+- Select open, unassigned issues regardless of author association, without active competing PRs or claimed work; check timelines, comments, linked PRs and current code. Recheck before submission.
 - One active upstream PR per organization. Independently base fixes on current upstream target; no stacked PRs. Minimal cohesive change with regression tests, no unrelated refactoring.
 - Reproduce, run relevant tests and check fork CI without adding secrets. Record exact SHAs, commands, results and limitations. Do not claim unrun checks passed or submit if validation cannot be established.
 - Review diff for scope, compatibility, style, test quality and security. Leave approval/merge to maintainers. Monitor own PR comments and CI and address substantive feedback; do not spam.
@@ -18,3 +18,7 @@ Tracking only; never merge this branch or base contribution PRs on it.
 ## 2026-12-04 — initial upstream triage
 - Upstream main tree at 430cb447c60733a20a8767db7e671e491c7034a6. README welcomes changes to hand-written installer/src/scripts/tests, but asks for issues instead of PRs for generated contract and workflows.
 - Search returned 20 open unassigned issues; none had MEMBER/OWNER/COLLABORATOR author association. Existing open PRs cover many recent bugs. No issue selected. Read AGENTS.md and recheck before any future work.
+
+## 2026-12-04 — revised workflow
+- User removed the maintainer-authorship eligibility restriction; all issue authors may qualify. Repository-specific approval, no duplicate/claimed work, independent PR base, tests and CI gates remain unchanged.
+- The hourly schedule is read-only PR status notification; no repository writes, implementation, CI triggers, reviews or tracking updates from the schedule. Implementation, validation and PR creation are separate interactive work.
