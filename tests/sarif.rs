@@ -1013,6 +1013,63 @@ async fn sarif_refuses_unpinned_or_unrecognized_records_before_writing_output() 
 }
 
 #[tokio::test]
+async fn sarif_checks_an_explicit_retained_review_head() {
+    let console = Console::new(review(Vec::new()));
+    let origin = serve(console.clone()).await;
+    let uppercase = HEAD.to_ascii_uppercase();
+    let output = cli(
+        &origin,
+        ORG,
+        TOKEN,
+        &[
+            "findings", "--review", REVIEW, "--head", &uppercase, "--sarif",
+        ],
+    )
+    .await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    report(&output, &schema());
+    let different = "9876543210abcdef0123456789abcdef01234567";
+    let output = cli(
+        &origin,
+        ORG,
+        TOKEN,
+        &[
+            "findings", "--review", REVIEW, "--head", different, "--sarif",
+        ],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(different) && stderr.contains(HEAD),
+        "{stderr}"
+    );
+    console.assert_reads(2, ORG);
+
+    let mut document = review(Vec::new());
+    document["head_commit_sha"] = Value::Null;
+    let console = Console::new(document);
+    let origin = serve(console.clone()).await;
+    let output = cli(
+        &origin,
+        ORG,
+        TOKEN,
+        &["findings", "--review", REVIEW, "--head", HEAD, "--sarif"],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(HEAD) && stderr.contains("none"), "{stderr}");
+    console.assert_reads(1, ORG);
+}
+
+#[tokio::test]
 async fn sarif_usage_errors_are_rejected_before_reading_a_review() {
     let console = Console::new(review(Vec::new()));
     let origin = serve(console.clone()).await;

@@ -443,13 +443,13 @@ struct ReviewArgs {
 }
 
 #[derive(Debug, Args)]
-#[group(multiple = false)]
+#[group(multiple = true)]
 struct Selector {
     /// Latest review of this pull request.
-    #[arg(long, value_name = "NUMBER")]
+    #[arg(long, value_name = "NUMBER", conflicts_with_all = ["head", "review"])]
     pr: Option<u64>,
-    /// Latest review whose head is exactly this pushed commit. Defaults to
-    /// the checkout's HEAD.
+    /// Latest review whose head is exactly this pushed commit, or verify
+    /// the head of --review. Defaults to the checkout's HEAD for lookup.
     #[arg(long, value_name = "SHA")]
     head: Option<String>,
     /// This review.
@@ -465,7 +465,7 @@ struct FindingsArgs {
     #[arg(long)]
     wait: bool,
     /// Export this retained pull-request review as SARIF 2.1.0.
-    #[arg(long, requires = "review", conflicts_with_all = ["json", "pr", "head"])]
+    #[arg(long, requires = "review", conflicts_with_all = ["json", "pr"])]
     sarif: bool,
     #[command(flatten)]
     repository: RepositoryArgs,
@@ -1454,9 +1454,19 @@ async fn finish(
 }
 
 async fn findings(api: &Api, args: &FindingsArgs) -> anyhow::Result<Verdict> {
-    let review_id = match (&args.selector.review, args.selector.pr) {
-        (Some(id), _) => *id,
-        (None, Some(number)) => pull_request_review(api, &args.repository, number).await?,
+    let (review_id, expected_head) = match (&args.selector.review, args.selector.pr) {
+        (Some(id), _) => (
+            *id,
+            args.selector
+                .head
+                .as_deref()
+                .map(git::commit_sha)
+                .transpose()?,
+        ),
+        (None, Some(number)) => (
+            pull_request_review(api, &args.repository, number).await?,
+            None,
+        ),
         (None, None) => {
             let sha = match &args.selector.head {
                 Some(raw) => git::commit_sha(raw)?,
@@ -1466,11 +1476,16 @@ async fn findings(api: &Api, args: &FindingsArgs) -> anyhow::Result<Verdict> {
                 resolve_repository(api, &args.repository, RepositoryRead::History).await?;
             // An audit is a revision scan of this commit too, but its
             // findings are in its report, so it never answers for the head.
-            latest(api, repository_id, &sha, |item| {
-                item.audit_mode.is_none() && item.head_commit_sha.as_deref() == Some(sha.as_str())
+            let id = latest(api, repository_id, &sha, |item| {
+                item.audit_mode.is_none()
+                    && item
+                        .head_commit_sha
+                        .as_deref()
+                        .is_some_and(|head| head.eq_ignore_ascii_case(&sha))
             })
                 .await?
-                .with_context(|| format!("no review of {name} has head commit {sha}; push it and open a pull request, or name one with --pr"))?
+                .with_context(|| format!("no review of {name} has head commit {sha}; push it and open a pull request, or name one with --pr"))?;
+            (id, Some(sha))
         }
     };
     let format = if args.sarif {
@@ -1478,7 +1493,16 @@ async fn findings(api: &Api, args: &FindingsArgs) -> anyhow::Result<Verdict> {
     } else {
         OutputFormat::from_json(args.output.json)
     };
-    show(api, review_id, args.wait, &args.output, format, None).await
+    show_with_head(
+        api,
+        review_id,
+        args.wait,
+        &args.output,
+        format,
+        None,
+        expected_head.as_deref(),
+    )
+    .await
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1513,13 +1537,27 @@ async fn read_review(
     deadline: Option<tokio::time::Instant>,
     sarif: bool,
 ) -> anyhow::Result<Option<ReviewRead>> {
+    read_review_with_head(api, review_id, deadline, sarif, None).await
+}
+
+async fn read_review_with_head(
+    api: &Api,
+    review_id: Uuid,
+    deadline: Option<tokio::time::Instant>,
+    sarif: bool,
+    expected_head: Option<&str>,
+) -> anyhow::Result<Option<ReviewRead>> {
     let deadline = match deadline {
         Some(deadline) if tokio::time::Instant::now() < deadline => deadline,
-        _ => return read_review_once(api, review_id, sarif).await.map(Some),
+        _ => {
+            return read_review_once(api, review_id, sarif, expected_head)
+                .await
+                .map(Some);
+        }
     };
     poll_until(
         deadline,
-        || read_review_once(api, review_id, sarif),
+        || read_review_once(api, review_id, sarif, expected_head),
         |read: &ReviewRead| read.2.is_some(),
         |read: &ReviewRead, delay| {
             say(&format!(
@@ -1567,9 +1605,17 @@ where
     }
 }
 
-async fn read_review_once(api: &Api, review_id: Uuid, sarif: bool) -> anyhow::Result<ReviewRead> {
+async fn read_review_once(
+    api: &Api,
+    review_id: Uuid,
+    sarif: bool,
+    expected_head: Option<&str>,
+) -> anyhow::Result<ReviewRead> {
     let (raw, detail) = api.review(review_id).await?;
     outcome::same_review(&detail, review_id)?;
+    if let Some(commit) = expected_head {
+        confirm_review_head(&detail, commit)?;
+    }
     if sarif {
         sarif::validate_subject(&detail, review_id)?;
     }
@@ -1594,13 +1640,27 @@ async fn show(
     format: OutputFormat,
     fail_on: Option<Severity>,
 ) -> anyhow::Result<Verdict> {
+    show_with_head(api, review_id, wait, output, format, fail_on, None).await
+}
+
+async fn show_with_head(
+    api: &Api,
+    review_id: Uuid,
+    wait: bool,
+    output: &OutputArgs,
+    format: OutputFormat,
+    fail_on: Option<Severity>,
+    expected_head: Option<&str>,
+) -> anyhow::Result<Verdict> {
     let deadline = if wait {
         Some(poll_deadline(output.timeout)?)
     } else {
         None
     };
     let sarif = matches!(format, OutputFormat::Sarif);
-    let Some((raw, detail, state)) = read_review(api, review_id, deadline, sarif).await? else {
+    let Some((raw, detail, state)) =
+        read_review_with_head(api, review_id, deadline, sarif, expected_head).await?
+    else {
         say_not_established(api, review_id, output.timeout);
         return Ok(Verdict::Unavailable);
     };
@@ -1736,6 +1796,18 @@ fn confirm_ci_subject(
             text::one_line(&detail.kind)
         );
     }
+    confirm_review_head(detail, commit)?;
+    if let Some(detail_repository) = detail.repository_id
+        && detail_repository != repository_id
+    {
+        bail!(
+            "proofline asked for a review in repository {repository_id}, but the server returned a review in repository {detail_repository}"
+        );
+    }
+    Ok(())
+}
+
+fn confirm_review_head(detail: &ReviewDetail, commit: &str) -> anyhow::Result<()> {
     if !detail
         .head_commit_sha
         .as_deref()
@@ -1747,13 +1819,6 @@ fn confirm_ci_subject(
                 .head_commit_sha
                 .as_deref()
                 .map_or_else(|| "none".to_owned(), text::one_line)
-        );
-    }
-    if let Some(detail_repository) = detail.repository_id
-        && detail_repository != repository_id
-    {
-        bail!(
-            "proofline asked for a review in repository {repository_id}, but the server returned a review in repository {detail_repository}"
         );
     }
     Ok(())

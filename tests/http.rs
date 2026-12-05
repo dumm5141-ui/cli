@@ -1383,7 +1383,7 @@ async fn the_first_review_of_an_unreviewed_repository_is_requested_by_name() {
 }
 
 const DEPARTED_REPOSITORY: &str = "0190f3a0-0000-7000-8000-0000000000ee";
-const DEPARTED_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+const DEPARTED_HEAD: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
 /// A console where `acme/old` has left the installation but keeps an
 /// authorized review: `/repository-names` omits it, the review collection
@@ -2341,6 +2341,19 @@ async fn identity_console(
     repository_id: &'static str,
     status: &'static str,
 ) -> String {
+    identity_console_with_heads(id, CI_HEAD, Some(head), kind, repository_id, status).await
+}
+
+async fn identity_console_with_heads(
+    id: &'static str,
+    listed_head: &str,
+    head: Option<&str>,
+    kind: &'static str,
+    repository_id: &'static str,
+    status: &'static str,
+) -> String {
+    let listed_head = listed_head.to_owned();
+    let head = head.map(str::to_owned);
     let app = Router::new()
         .route(
             &format!("/api/v1/organizations/{ORG}/repository-names"),
@@ -2350,47 +2363,53 @@ async fn identity_console(
         )
         .route(
             &format!("/api/v1/organizations/{ORG}/reviews"),
-            get(|| async {
-                Json(json!({
-                    "items": [{
-                        "id": CI_REVIEW,
-                        "kind": "PULL_REQUEST",
-                        "status": "COMPLETED",
-                        "created_at": "2026-10-01T00:00:00Z",
-                        "head_commit_sha": CI_HEAD,
-                        "pull_request_number": 12,
-                        "repository_id": CI_REPOSITORY,
-                        "run_number": 1,
-                    }],
-                    "next_cursor": null,
-                    "truncated": false,
-                    "filters": { "repositories": [], "environments": [], "authors": [] },
-                }))
+            get(move || {
+                let listed_head = listed_head.clone();
+                async move {
+                    Json(json!({
+                        "items": [{
+                            "id": CI_REVIEW,
+                            "kind": "PULL_REQUEST",
+                            "status": "COMPLETED",
+                            "created_at": "2026-10-01T00:00:00Z",
+                            "head_commit_sha": listed_head,
+                            "pull_request_number": 12,
+                            "repository_id": CI_REPOSITORY,
+                            "run_number": 1,
+                        }],
+                        "next_cursor": null,
+                        "truncated": false,
+                        "filters": { "repositories": [{ "id": CI_REPOSITORY, "name": "acme/app" }], "environments": [], "authors": [] },
+                    }))
+                }
             }),
         )
         .route(
             &format!("/api/v1/organizations/{ORG}/reviews/{CI_REVIEW}"),
-            get(move || async move {
-                Json(json!({
-                    "id": id,
-                    "kind": kind,
-                    "status": status,
-                    "assessment_count": 1,
-                    "assessments": [{
-                        "id": "0190f3a0-0000-7000-8000-0000000000f2",
-                        "environment_display_name": "production",
-                        "status": "COMPLETED",
-                        "findings": [],
-                        "checks": { "receipt_recorded": true, "status": "READY", "families": [] },
-                    }],
-                    "open_items": { "open_findings": 0, "serious_findings": 0, "accepted_risks": 0, "not_assessed": [] },
-                    "head_commit_sha": head,
-                    "base_commit_sha": "0123456789abcdef0123456789abcdef01234567",
-                    "pull_request_number": 12,
-                    "repository_id": repository_id,
-                    "repository_full_name": "acme/app",
-                    "run_number": 1,
-                }))
+            get(move || {
+                let head = head.clone();
+                async move {
+                    Json(json!({
+                        "id": id,
+                        "kind": kind,
+                        "status": status,
+                        "assessment_count": 1,
+                        "assessments": [{
+                            "id": "0190f3a0-0000-7000-8000-0000000000f2",
+                            "environment_display_name": "production",
+                            "status": "COMPLETED",
+                            "findings": [],
+                            "checks": { "receipt_recorded": true, "status": "READY", "families": [] },
+                        }],
+                        "open_items": { "open_findings": 0, "serious_findings": 0, "accepted_risks": 0, "not_assessed": [] },
+                        "head_commit_sha": head,
+                        "base_commit_sha": "0123456789abcdef0123456789abcdef01234567",
+                        "pull_request_number": 12,
+                        "repository_id": repository_id,
+                        "repository_full_name": "acme/app",
+                        "run_number": 1,
+                    }))
+                }
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2402,6 +2421,141 @@ async fn identity_console(
 const OTHER_REVIEW_ID: &str = "0190f3a0-0000-7000-8000-0000000000e1";
 const OTHER_HEAD_COMMIT: &str = "fedcba9876543210fedcba9876543210fedcba98";
 const OTHER_REPOSITORY_ID: &str = "0190f3a0-0000-7000-8000-0000000000f9";
+
+#[tokio::test]
+async fn findings_checks_the_requested_head_before_output() {
+    let uppercase = CI_HEAD.to_ascii_uppercase();
+    for (head, expected) in [
+        (Some(CI_HEAD), None),
+        (Some(uppercase.as_str()), None),
+        (Some(OTHER_HEAD_COMMIT), Some(OTHER_HEAD_COMMIT)),
+        (None, Some("none")),
+    ] {
+        let origin = identity_console_with_heads(
+            CI_REVIEW,
+            &uppercase,
+            head,
+            "PULL_REQUEST",
+            CI_REPOSITORY,
+            "COMPLETED",
+        )
+        .await;
+        for args in [
+            vec![
+                "findings",
+                "--review",
+                CI_REVIEW,
+                "--head",
+                uppercase.as_str(),
+            ],
+            vec!["findings", "--repo", "acme/app", "--head", CI_HEAD],
+        ] {
+            for json in [false, true] {
+                let mut args = args.clone();
+                if json {
+                    args.push("--json");
+                }
+                let output = cli(&origin, &args).await;
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if let Some(returned) = expected {
+                    assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+                    assert!(output.stdout.is_empty(), "{args:?}");
+                    assert!(
+                        stderr.contains(CI_HEAD) && stderr.contains(returned),
+                        "{stderr}"
+                    );
+                } else {
+                    assert!(output.status.success(), "{args:?}: {stderr}");
+                    assert!(!output.stdout.is_empty(), "{args:?}");
+                    if json {
+                        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+                        assert_eq!(result["review"]["head_commit_sha"], json!(head));
+                    }
+                }
+            }
+        }
+    }
+    // A review ID alone is still a valid selector for a patch with no head.
+    let origin = identity_console_with_heads(
+        CI_REVIEW,
+        CI_HEAD,
+        None,
+        "PATCH",
+        CI_REPOSITORY,
+        "COMPLETED",
+    )
+    .await;
+    let output = cli(&origin, &["findings", "--review", CI_REVIEW, "--json"]).await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(result["review"]["head_commit_sha"].is_null());
+}
+
+#[tokio::test]
+async fn findings_checks_the_default_checkout_head() {
+    let checkout = tempfile::tempdir().unwrap();
+    for args in [
+        ["init", "--quiet"].as_slice(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "test",
+        ],
+    ] {
+        let status = tokio::process::Command::new("git")
+            .args(args)
+            .current_dir(checkout.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+    }
+    let revision = tokio::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(checkout.path())
+        .output()
+        .await
+        .unwrap();
+    assert!(revision.status.success());
+    let sha = String::from_utf8(revision.stdout).unwrap();
+    let sha = sha.trim();
+    let origin = identity_console_with_heads(
+        CI_REVIEW,
+        sha,
+        Some(OTHER_HEAD_COMMIT),
+        "PULL_REQUEST",
+        CI_REPOSITORY,
+        "COMPLETED",
+    )
+    .await;
+    let output = cli_with_git(
+        &origin,
+        &["findings", "--repo", "acme/app", "--json"],
+        checkout.path(),
+    )
+    .await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr.contains(sha) && stderr.contains(OTHER_HEAD_COMMIT),
+        "{stderr}"
+    );
+}
 
 #[tokio::test]
 async fn ci_review_refuses_a_detail_that_mismatches_one_identity_field_at_a_time() {
