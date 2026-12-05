@@ -549,6 +549,17 @@ pub async fn hooks_dir(dir: &Path) -> Result<PathBuf, GitError> {
     .map(PathBuf::from)
 }
 
+/// The repository-owned hooks directory, regardless of `core.hooksPath`.
+/// Linked worktrees share the common Git directory.
+pub(crate) async fn own_hooks_dir(dir: &Path) -> Result<PathBuf, GitError> {
+    line_in(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .await
+    .map(|common| PathBuf::from(common).join("hooks"))
+}
+
 /// The full repository path of the remote.
 pub async fn repository(remote: &str) -> Result<String, GitError> {
     Ok(remote_repository(remote).await?.full_name)

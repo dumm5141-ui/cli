@@ -322,6 +322,59 @@ fn read(path: &Path) -> Option<String> {
 }
 
 #[tokio::test]
+async fn uninstall_leaves_custom_hook_directories_unchanged() {
+    let unused = "http://127.0.0.1:9";
+    for (scope, absolute) in [("--local", false), ("--local", true), ("--global", true)] {
+        let checkout = Checkout::new().await;
+        let install = checkout.proofline(unused, &["hooks", "install"], "").await;
+        assert!(install.status.success(), "{}", stderr(&install));
+
+        let custom = if absolute {
+            checkout.temporary.path().join("shared hooks")
+        } else {
+            checkout.root().join(".custom hooks")
+        };
+        std::fs::create_dir_all(&custom).unwrap();
+        for name in ["pre-commit", "pre-push"] {
+            std::fs::copy(checkout.hook(name), custom.join(name)).unwrap();
+        }
+        let path = if absolute {
+            custom.to_str().unwrap()
+        } else {
+            ".custom hooks"
+        };
+        checkout
+            .git(&["config", scope, "core.hooksPath", path])
+            .await;
+
+        let output = checkout
+            .proofline(unused, &["hooks", "uninstall", "--pre-commit"], "")
+            .await;
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(stderr(&output).contains("core.hooksPath is"));
+        assert!(stderr(&output).contains("pre-commit hook by hand"));
+        assert_eq!(read(&checkout.hook("pre-commit")), None);
+        assert!(read(&checkout.hook("pre-push")).is_some());
+
+        let output = checkout
+            .proofline(unused, &["hooks", "uninstall"], "")
+            .await;
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(read(&checkout.hook("pre-push")), None);
+        for name in ["pre-commit", "pre-push"] {
+            let script = read(&custom.join(name)).unwrap();
+            assert!(script.contains(&format!("exec proofline hook run {name}")));
+        }
+        // Removing a hooks manager must not reactivate stale Proofline hooks.
+        checkout
+            .git(&["config", scope, "--unset", "core.hooksPath"])
+            .await;
+        assert_eq!(read(&checkout.hook("pre-commit")), None);
+        assert_eq!(read(&checkout.hook("pre-push")), None);
+    }
+}
+
+#[tokio::test]
 async fn install_writes_only_its_own_scripts_and_uninstall_removes_only_them() {
     let checkout = Checkout::new().await;
     let unused = "http://127.0.0.1:9";

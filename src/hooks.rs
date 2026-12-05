@@ -172,9 +172,21 @@ pub(crate) async fn manage(args: HooksArgs) -> anyhow::Result<()> {
             }
         }
         HooksAction::Uninstall(selection) => {
-            let dir = git::hooks_dir(here).await?;
+            // Remove the scripts install wrote, not a custom hook directory's copies.
+            let dir = git::own_hooks_dir(here).await?;
+            let custom = match git::config(here, "core.hooksPath").await? {
+                Some(path) if git::hooks_dir(here).await? != dir => Some(path),
+                _ => None,
+            };
             for hook in selection.hooks() {
                 uninstall(&dir, hook).await?;
+                if let Some(path) = &custom {
+                    say(&format!(
+                        "core.hooksPath is {}; remove any Proofline line you added to its {} hook by hand.",
+                        one_line(path),
+                        hook.name()
+                    ));
+                }
             }
         }
     }
