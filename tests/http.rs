@@ -2441,7 +2441,13 @@ async fn findings_checks_the_requested_head_before_output() {
         )
         .await;
         for args in [
-            vec!["findings", "--review", CI_REVIEW, "--head", uppercase.as_str()],
+            vec![
+                "findings",
+                "--review",
+                CI_REVIEW,
+                "--head",
+                uppercase.as_str(),
+            ],
             vec!["findings", "--repo", "acme/app", "--head", CI_HEAD],
         ] {
             for json in [false, true] {
@@ -2454,7 +2460,10 @@ async fn findings_checks_the_requested_head_before_output() {
                 if let Some(returned) = expected {
                     assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
                     assert!(output.stdout.is_empty(), "{args:?}");
-                    assert!(stderr.contains(CI_HEAD) && stderr.contains(returned), "{stderr}");
+                    assert!(
+                        stderr.contains(CI_HEAD) && stderr.contains(returned),
+                        "{stderr}"
+                    );
                 } else {
                     assert!(output.status.success(), "{args:?}: {stderr}");
                     assert!(!output.stdout.is_empty(), "{args:?}");
@@ -2542,7 +2551,10 @@ async fn findings_checks_the_default_checkout_head() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(output.stdout.is_empty());
-    assert!(stderr.contains(sha) && stderr.contains(OTHER_HEAD_COMMIT), "{stderr}");
+    assert!(
+        stderr.contains(sha) && stderr.contains(OTHER_HEAD_COMMIT),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]
