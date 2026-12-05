@@ -1449,7 +1449,6 @@ async fn finish(
         &args.output,
         OutputFormat::from_json(args.output.json),
         args.fail_on,
-        None,
     )
     .await
 }
@@ -1458,7 +1457,11 @@ async fn findings(api: &Api, args: &FindingsArgs) -> anyhow::Result<Verdict> {
     let (review_id, expected_head) = match (&args.selector.review, args.selector.pr) {
         (Some(id), _) => (
             *id,
-            args.selector.head.as_deref().map(git::commit_sha).transpose()?,
+            args.selector
+                .head
+                .as_deref()
+                .map(git::commit_sha)
+                .transpose()?,
         ),
         (None, Some(number)) => (
             pull_request_review(api, &args.repository, number).await?,
@@ -1490,7 +1493,7 @@ async fn findings(api: &Api, args: &FindingsArgs) -> anyhow::Result<Verdict> {
     } else {
         OutputFormat::from_json(args.output.json)
     };
-    show(
+    show_with_head(
         api,
         review_id,
         args.wait,
@@ -1533,11 +1536,24 @@ async fn read_review(
     review_id: Uuid,
     deadline: Option<tokio::time::Instant>,
     sarif: bool,
+) -> anyhow::Result<Option<ReviewRead>> {
+    read_review_with_head(api, review_id, deadline, sarif, None).await
+}
+
+async fn read_review_with_head(
+    api: &Api,
+    review_id: Uuid,
+    deadline: Option<tokio::time::Instant>,
+    sarif: bool,
     expected_head: Option<&str>,
 ) -> anyhow::Result<Option<ReviewRead>> {
     let deadline = match deadline {
         Some(deadline) if tokio::time::Instant::now() < deadline => deadline,
-        _ => return read_review_once(api, review_id, sarif, expected_head).await.map(Some),
+        _ => {
+            return read_review_once(api, review_id, sarif, expected_head)
+                .await
+                .map(Some);
+        }
     };
     poll_until(
         deadline,
@@ -1623,6 +1639,17 @@ async fn show(
     output: &OutputArgs,
     format: OutputFormat,
     fail_on: Option<Severity>,
+) -> anyhow::Result<Verdict> {
+    show_with_head(api, review_id, wait, output, format, fail_on, None).await
+}
+
+async fn show_with_head(
+    api: &Api,
+    review_id: Uuid,
+    wait: bool,
+    output: &OutputArgs,
+    format: OutputFormat,
+    fail_on: Option<Severity>,
     expected_head: Option<&str>,
 ) -> anyhow::Result<Verdict> {
     let deadline = if wait {
@@ -1632,7 +1659,7 @@ async fn show(
     };
     let sarif = matches!(format, OutputFormat::Sarif);
     let Some((raw, detail, state)) =
-        read_review(api, review_id, deadline, sarif, expected_head).await?
+        read_review_with_head(api, review_id, deadline, sarif, expected_head).await?
     else {
         say_not_established(api, review_id, output.timeout);
         return Ok(Verdict::Unavailable);
@@ -1827,7 +1854,7 @@ async fn ci_review(
     };
     let sarif_path = args.sarif.as_deref();
     let Some((raw, detail, state)) =
-        read_review(api, review_id, Some(deadline), sarif_path.is_some(), None).await?
+        read_review(api, review_id, Some(deadline), sarif_path.is_some()).await?
     else {
         say_not_established(api, review_id, args.timeout);
         return Ok(Verdict::Unavailable);
@@ -2552,7 +2579,7 @@ mod tests {
         // Reads start at 0, 5 and 15 seconds; the client's own request
         // timeout is 30 seconds, so the deadline is what ends the third.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
-        let read = read_review(&api, REQUESTED.parse().unwrap(), Some(deadline), false, None).await;
+        let read = read_review(&api, REQUESTED.parse().unwrap(), Some(deadline), false).await;
         ticker.abort();
         let (raw, detail, state) = read.unwrap().expect("an answered read stands");
         assert_eq!(*reads.lock().unwrap(), 3);
