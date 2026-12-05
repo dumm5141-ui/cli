@@ -1024,8 +1024,12 @@ async fn sarif_checks_an_explicit_retained_review_head() {
         &["findings", "--review", REVIEW, "--head", &uppercase, "--sarif"],
     )
     .await;
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(!output.stdout.is_empty());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    report(&output, &schema());
     let different = "9876543210abcdef0123456789abcdef01234567";
     let output = cli(
         &origin,
@@ -1039,6 +1043,23 @@ async fn sarif_checks_an_explicit_retained_review_head() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(different) && stderr.contains(HEAD), "{stderr}");
     console.assert_reads(2, ORG);
+
+    let mut document = review(Vec::new());
+    document["head_commit_sha"] = Value::Null;
+    let console = Console::new(document);
+    let origin = serve(console.clone()).await;
+    let output = cli(
+        &origin,
+        ORG,
+        TOKEN,
+        &["findings", "--review", REVIEW, "--head", HEAD, "--sarif"],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(HEAD) && stderr.contains("none"), "{stderr}");
+    console.assert_reads(1, ORG);
 }
 
 #[tokio::test]
