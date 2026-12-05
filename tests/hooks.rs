@@ -343,7 +343,9 @@ async fn uninstall_leaves_custom_hook_directories_unchanged() {
         } else {
             ".custom hooks"
         };
-        checkout.git(&["config", scope, "core.hooksPath", path]).await;
+        checkout
+            .git(&["config", scope, "core.hooksPath", path])
+            .await;
 
         let output = checkout
             .proofline(unused, &["hooks", "uninstall", "--pre-commit"], "")
@@ -354,7 +356,9 @@ async fn uninstall_leaves_custom_hook_directories_unchanged() {
         assert_eq!(read(&checkout.hook("pre-commit")), None);
         assert!(read(&checkout.hook("pre-push")).is_some());
 
-        let output = checkout.proofline(unused, &["hooks", "uninstall"], "").await;
+        let output = checkout
+            .proofline(unused, &["hooks", "uninstall"], "")
+            .await;
         assert!(output.status.success(), "{}", stderr(&output));
         assert_eq!(read(&checkout.hook("pre-push")), None);
         for name in ["pre-commit", "pre-push"] {
@@ -362,7 +366,9 @@ async fn uninstall_leaves_custom_hook_directories_unchanged() {
             assert!(script.contains(&format!("exec proofline hook run {name}")));
         }
         // Removing a hooks manager must not reactivate stale Proofline hooks.
-        checkout.git(&["config", scope, "--unset", "core.hooksPath"]).await;
+        checkout
+            .git(&["config", scope, "--unset", "core.hooksPath"])
+            .await;
         assert_eq!(read(&checkout.hook("pre-commit")), None);
         assert_eq!(read(&checkout.hook("pre-push")), None);
     }
