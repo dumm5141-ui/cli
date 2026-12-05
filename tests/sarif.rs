@@ -1021,7 +1021,9 @@ async fn sarif_checks_an_explicit_retained_review_head() {
         &origin,
         ORG,
         TOKEN,
-        &["findings", "--review", REVIEW, "--head", &uppercase, "--sarif"],
+        &[
+            "findings", "--review", REVIEW, "--head", &uppercase, "--sarif",
+        ],
     )
     .await;
     assert!(
@@ -1035,13 +1037,18 @@ async fn sarif_checks_an_explicit_retained_review_head() {
         &origin,
         ORG,
         TOKEN,
-        &["findings", "--review", REVIEW, "--head", different, "--sarif"],
+        &[
+            "findings", "--review", REVIEW, "--head", different, "--sarif",
+        ],
     )
     .await;
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(different) && stderr.contains(HEAD), "{stderr}");
+    assert!(
+        stderr.contains(different) && stderr.contains(HEAD),
+        "{stderr}"
+    );
     console.assert_reads(2, ORG);
 
     let mut document = review(Vec::new());
